@@ -525,6 +525,7 @@ function buildSide() {
         ${THEMES.map(m => `<button role="radio" data-theme-set="${m}" aria-checked="${theme === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
       <label class="toggle"><input type="checkbox" id="movingBg" ${movingOn() ? 'checked' : ''}><span></span>Moving background</label>
       <div id="syncwrap">${syncHTML()}</div>
+      <div class="whoami" id="whoami"></div>
       <div class="row2"><button class="glass press" id="importBtn">Import</button><button class="glass press" id="exportBtn">Export</button><button class="glass press" id="clipBtn">Clipper</button><button class="glass press" id="signOutBtn">Sign out</button></div>
     </div>`;
   thumbS = new Spring(THEMES.indexOf(theme), i => $('thumb').style.transform = `translateX(${i * 100}%)`, 1);
@@ -1367,9 +1368,10 @@ function showSignIn(note = '') {
   };
   draw();
 }
+let userEmail = '';
 async function start(user) {
   if (uid === user.id) return;
-  uid = user.id;
+  uid = user.id; userEmail = user.email || '';
   const prev = await idb.get('meta', 'uid').catch(() => null);
   if (prev && prev !== uid) { for (const s of ['notebooks', 'notes', 'atts', 'blobs', 'meta']) await idb.clear(s).catch(() => {}); }
   await idb.put('meta', 'uid', uid).catch(() => {});
@@ -1379,6 +1381,7 @@ async function start(user) {
   gate.hidden = true; gate.innerHTML = ''; app.hidden = false;
   requestAnimationFrame(() => ambient.reveal());
   buildSide(); buildList();
+  if ($('whoami')) $('whoami').textContent = userEmail ? 'Signed in as ' + userEmail : '';
   if (!narrow()) { const first = visible()[0]; if (first) ui.current = first.id; }
   renderSide(); renderList({ enter: true }); renderEditor(); applyNav(0); applyDrawer(0);
   await sync();
