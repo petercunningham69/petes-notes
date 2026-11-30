@@ -578,16 +578,63 @@ function buildList() {
       <div id="rows"></div>
     </div>`;
 }
+/* ---------- search highlighting ---------- */
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const searchTerm = () => (ui.q || '').trim();
+// escape text for the list, wrapping each match of the search in <mark>
+function hl(text) {
+  const q = searchTerm(); if (!q) return esc(text);
+  return String(text).split(new RegExp('(' + reEsc(q) + ')', 'ig')).map((p, i) => i % 2 ? `<mark>${esc(p)}</mark>` : esc(p)).join('');
+}
+// the preview line shows the part of the note around the match, not just its opening
+function snippet(text) {
+  const q = searchTerm().toLowerCase(); if (!q) return text.slice(0, 140);
+  const i = text.toLowerCase().indexOf(q);
+  return i < 50 ? text.slice(0, 140) : '…' + text.slice(i - 40, i + 100);
+}
+// inside the open note, matches are highlighted without changing the note (CSS Highlight API)
+let hits = [], hitIdx = 0, hitTimer;
+function searchHits(scroll) {
+  const btn = $('hitBtn');
+  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') { if (btn) btn.hidden = true; return; }
+  CSS.highlights.delete('pn-search'); CSS.highlights.delete('pn-current');
+  hits = []; hitIdx = 0;
+  const q = searchTerm().toLowerCase();
+  if (!q || !$('body')) { if (btn) btn.hidden = true; return; }
+  for (const rootEl of [$('ttl'), $('body')]) {
+    const tw = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = tw.nextNode())) {
+      const t = node.data.toLowerCase();
+      for (let i = t.indexOf(q); i !== -1; i = t.indexOf(q, i + q.length)) { const r = new Range(); r.setStart(node, i); r.setEnd(node, i + q.length); hits.push(r); }
+    }
+  }
+  if (!hits.length) { if (btn) btn.hidden = true; return; }
+  CSS.highlights.set('pn-search', new Highlight(...hits));
+  showHit(scroll);
+}
+function showHit(scroll) {
+  const r = hits[hitIdx]; if (!r) return;
+  const cur = new Highlight(r); cur.priority = 1; CSS.highlights.set('pn-current', cur);
+  const btn = $('hitBtn');
+  if (btn) { btn.hidden = false; btn.querySelector('span').textContent = hits.length > 1 ? `${hitIdx + 1} of ${hits.length}` : '1 match'; }
+  if (!scroll) return;
+  const d = r.startContainer.parentElement && r.startContainer.parentElement.closest('details');
+  if (d && !d.open) d.open = true;
+  const sc = $('escroll'); if (!sc) return;
+  const rr = r.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+  if (rr.top < sr.top + 90 || rr.bottom > sr.bottom - 110) sc.scrollTo({ top: sc.scrollTop + rr.top - sr.top - sr.height / 3, behavior: reduced.matches ? 'auto' : 'smooth' });
+}
 function rowHTML(n) {
   const b = book(n.notebook_id), locked = isLocked(n);
-  const preview = locked && !n._plain ? '' : (plain(n).slice(0, 140) || 'No additional text');
+  const preview = locked && !n._plain ? '' : (snippet(plain(n)) || 'No additional text');
   return `<div class="rowwrap ${ui.current === n.id && !narrow() ? 'on' : ''}" data-id="${n.id}">
     <div class="ract">${ui.filter === 'trash'
       ? `<button class="act a-pin" data-act="restore">${I.back}Restore</button>`
       : `<button class="act a-pin" data-act="pin">${n.pinned ? I.pin : I.pinfill}${n.pinned ? 'Unpin' : 'Pin'}</button>`}<button class="act a-del" data-act="del">${I.trash}Delete</button></div>
     <div class="row" role="button" tabindex="0">
-      <div class="t">${esc(nTitle(n) || 'New Note')}</div>
-      <div class="m"><time>${when(sortKey() === 'created' ? n.created_at : n.updated_at)}</time><span>${locked && !n._plain ? `<span class="lockedbadge">${I.lock} Locked</span>` : esc(preview)}</span></div>
+      <div class="t">${hl(nTitle(n) || 'New Note')}</div>
+      <div class="m"><time>${when(sortKey() === 'created' ? n.created_at : n.updated_at)}</time><span>${locked && !n._plain ? `<span class="lockedbadge">${I.lock} Locked</span>` : hl(preview)}</span></div>
       <div class="f"><span class="nb"><i style="background:${esc(b.color)}"></i>${esc(b.name)}</span>${n.job ? `<span class="job">${esc(n.job)}</span>` : ''}</div>
     </div></div>`;
 }
@@ -676,7 +723,8 @@ function renderEditor(quiet) {
   editor.innerHTML = `
     <div class="bar"><div class="edge"></div>
       <button class="gbtn glass press back" id="back">${I.back}<span>${esc(filterName())}</span></button>
-      <div class="inline" id="einline">${esc(nTitle(n) || 'New Note')}</div><span></span>
+      <div class="inline" id="einline">${esc(nTitle(n) || 'New Note')}</div><span class="spacer"></span>
+      <button class="gbtn glass press hitbtn" id="hitBtn" hidden aria-label="Next match"><span></span>${I.chev}</button>
       <div class="gcluster glass">${trash ? '' : `<button class="cbtn press ${n.pinned ? 'pinned' : ''}" id="pinBtn" aria-label="${n.pinned ? 'Unpin' : 'Pin'} note">${n.pinned ? I.pinfill : I.pin}</button>`}<button class="cbtn press" id="moreBtn" aria-label="More">${I.more}</button></div>
     </div>
     <div class="scroll" id="escroll">
@@ -703,6 +751,7 @@ function renderEditor(quiet) {
       <button data-cmd="attach" title="Attach a photo or file">${I.clip}</button>
     </div>`}`;
   resolveAtts($('body'));
+  searchHits(!quiet);
   if (quiet) return;
   const doc = $('doc'), tb = $('tb');
   if (!narrow()) { docS && docS.stop(); docS = new Spring(0, p => { doc.style.opacity = clamp01(p); doc.style.transform = p < .999 ? `translate3d(0,${(1 - p) * 14}px,0)` : ''; }, 1).to(1, { damping: 1, response: .42 }); }
@@ -1181,6 +1230,7 @@ document.addEventListener('click', async e => {
   if (attA && !attA.href.startsWith('blob:')) { e.preventDefault(); toast('Attachment not available offline'); return; }
   if (attA) return;
   if (t.closest('#body a[href]') && !t.closest('[data-att]')) { const a = t.closest('a'); if (e.metaKey || e.ctrlKey || !editor.contains(document.activeElement)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); } return; }
+  if (t.closest('#hitBtn')) { if (hits.length) { hitIdx = (hitIdx + 1) % hits.length; showHit(true); } return; }
   if (t.closest('#pinBtn')) return togglePin(n);
   if (t.closest('#nbBtn')) return notebookChoices(n, t.closest('#nbBtn'));
   if (t.closest('#moreBtn')) {
@@ -1231,10 +1281,11 @@ function command(c) {
   if (c === 'date') return insertHTML(new Date().toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + '&nbsp;');
 }
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { ui.q = e.target.value; ui.limit = 150; return renderList(); }
+  if (e.target.id === 'q') { ui.q = e.target.value; ui.limit = 150; renderList(); clearTimeout(hitTimer); hitTimer = setTimeout(() => searchHits(true), 250); return; }
   const n = DB.notes.get(ui.current); if (!n) return;
   if (e.target.id === 'ttl') { $('einline').textContent = e.target.textContent.trim() || 'New Note'; saveFromEditor(); }
   if (e.target.id === 'body') saveFromEditor();
+  if ((e.target.id === 'body' || e.target.id === 'ttl') && searchTerm()) { clearTimeout(hitTimer); hitTimer = setTimeout(() => searchHits(false), 400); }
   if (e.target.id === 'job') { e.target.value = e.target.value.replace(/\D/g, ''); n.job = e.target.value; edited(n); refreshListSoon(); }
 });
 document.addEventListener('paste', e => {

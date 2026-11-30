@@ -460,3 +460,20 @@ ol.setp li{margin-bottom:6px}
 .body .transcript .tclock{font-style:normal;font-variant-numeric:tabular-nums;color:var(--faint);margin-left:6px}
 .body .transcript .tpartial{font-style:normal;color:var(--fg);opacity:.75}
 .body .transcript.pending .tpartial::after{display:none}
+
+/* ---------- search highlighting ---------- */
+:root{--mark:rgba(255,204,0,.42)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mark:rgba(255,204,0,.32)}}
+:root[data-theme="dark"]{--mark:rgba(255,204,0,.32)}
+.row mark{background:var(--mark);color:inherit;border-radius:4px;padding:0 1px}
+::highlight(pn-search){background-color:rgba(255,204,0,.42);color:inherit}
+::highlight(pn-current){background-color:rgba(255,149,0,.78);color:inherit}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"])::highlight(pn-search){background-color:rgba(255,204,0,.32)}
+  :root:not([data-theme="light"])::highlight(pn-current){background-color:rgba(255,159,10,.7)}
+}
+:root[data-theme="dark"]::highlight(pn-search){background-color:rgba(255,204,0,.32)}
+:root[data-theme="dark"]::highlight(pn-current){background-color:rgba(255,159,10,.7)}
+.bar .spacer{flex:1}
+.hitbtn{gap:5px;padding:0 10px 0 14px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;margin-right:8px}
+.hitbtn svg{width:13px;height:13px;transform:rotate(90deg)}
