@@ -478,3 +478,9 @@ ol.setp li{margin-bottom:6px}
 .hitbtn{gap:5px;padding:0 10px 0 14px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;margin-right:8px}
 .hitbtn svg{width:13px;height:13px;transform:rotate(90deg)}
 .whoami{font-size:11.5px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* starfield colours (only drawn when Background is set to Stars) */
+:root{--star:#3552b0;--star2:#7a5cd6;--star3:#c46a1f;--star-alpha:.85}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--star:#ffffff;--star2:#bfd1ff;--star3:#ffdcb3;--star-alpha:1}}
+:root[data-theme="dark"]{--star:#ffffff;--star2:#bfd1ff;--star3:#ffdcb3;--star-alpha:1}
+.sidefoot .h3gap{margin-top:12px}

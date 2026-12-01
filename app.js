@@ -331,6 +331,11 @@ applyTheme();
 // null = follow the device's Reduce Motion setting; true/false = Peter's own choice
 let movingPref = store.get('petesnotes-moving2', null);
 const movingOn = () => movingPref === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : movingPref;
+// what floats over the drifting light: wireframe shapes, a starfield, or nothing
+const SCENES = ['shapes', 'stars', 'none'];
+const SCENE_NAMES = { shapes: 'Shapes', stars: 'Stars', none: 'None' };
+let scene = store.get('petesnotes-scene', 'shapes');
+if (!SCENES.includes(scene)) scene = 'shapes';
 function applyMoving() { root.classList.toggle('still', !movingOn()); root.classList.toggle('force-move', movingPref === true); ambient.update(); }
 
 /* Living background, drawn on a tiny canvas that the browser scales up.
@@ -345,7 +350,7 @@ ambient = (() => {
     { v: '--blob3', cx: .92, cy: .02, r: .38, ax: -.46, ay: .28, T: 54, p: 3.1 },
     { v: '--blob4', cx: .2, cy: .96, r: .36, ax: .58, ay: -.2, T: 72, p: .6, fade: true }
   ];
-  let colours = [], raf = 0, last = 0, wire = [90, 120, 200], wireA = .2;
+  let colours = [], raf = 0, last = 0, wire = [90, 120, 200], wireA = .2, starC = [[255, 255, 255], [190, 210, 255], [255, 225, 190]], starA = .8;
   // "virtual" clock: only moves while the background is moving, so switching it off freezes the
   // scene exactly where it is, and switching it back on carries on from there without a jump
   let vt = 9000, lastFrame = 0, revealAt = 0;
@@ -403,6 +408,61 @@ ambient = (() => {
     const W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
     if (sc.width !== W || sc.height !== H) { sc.width = W; sc.height = H; }
   }
+  /* Starfield: stars drift slowly towards you as if travelling through space, twinkling,
+     with the odd shooting star. Everything is worked out from the clock, so with movement
+     off the sky simply holds still. */
+  const STARS = 900, FAR = 420;
+  const h1 = (i, c, k) => { const v = Math.sin(i * 127.1 + c * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const seeds = Array.from({ length: STARS }, (_, i) => ({ p: h1(i, 0, 1), sp: .7 + .6 * h1(i, 0, 2), tw: h1(i, 0, 3) * 6.283, tws: .6 + 1.8 * h1(i, 0, 4), col: h1(i, 0, 5), b: .65 + .35 * h1(i, 0, 6), glow: h1(i, 0, 10) < .14 }));
+  function drawStars() {
+    const W = sc.width, H = sc.height;
+    sx.clearRect(0, 0, W, H);
+    const k0 = intro(); if (k0 <= 0) return;
+    const t = vt / 1000, cx = W / 2, cy = H / 2, SPEED = .011;
+    // a still, distant layer of tiny twinkling stars gives the sky depth
+    for (let i = 0; i < FAR; i++) {
+      const c = h1(i, 9, 13) < .8 ? starC[0] : starC[1];
+      const a = starA * k0 * (.3 + .45 * h1(i, 9, 14)) * (.6 + .4 * Math.sin(h1(i, 9, 15) * 6.283 + t * (.4 + h1(i, 9, 16))));
+      const z = (.9 + .6 * h1(i, 9, 17)) * dpr;
+      sx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(3)})`;
+      sx.fillRect(h1(i, 9, 11) * W, h1(i, 9, 12) * H, z, z);
+    }
+    for (let i = 0; i < STARS; i++) {
+      const s = seeds[i], ph = s.p + t * SPEED * s.sp, cyc = Math.floor(ph), f = ph - cyc;
+      const z = 1 - f * .93;                                     // 1 far away … 0.07 close
+      const px = cx + (h1(i, cyc, 7) * 2 - 1) / z * cx, py = cy + (h1(i, cyc, 8) * 2 - 1) / z * cy;
+      if (px < -8 || px > W + 8 || py < -8 || py > H + 8) continue;
+      const near = 1 - z, size = (1.4 + near * 2.8) * dpr;
+      const tw = .72 + .28 * Math.sin(s.tw + t * s.tws * 2);
+      const a = Math.min(1, starA * k0 * s.b * Math.min(1, f / .1) * (.75 + .25 * near) * tw);
+      const c = s.col < .72 ? starC[0] : s.col < .87 ? starC[1] : starC[2];
+      if (s.glow) {                                              // the brighter stars get a soft halo
+        sx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${(a * .22).toFixed(3)})`;
+        sx.beginPath(); sx.arc(px, py, size * 1.9, 0, 6.2832); sx.fill();
+      }
+      sx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(3)})`;
+      if (size < 1.8) sx.fillRect(px - size / 2, py - size / 2, size, size);
+      else { sx.beginPath(); sx.arc(px, py, size / 2, 0, 6.2832); sx.fill(); }
+    }
+    // a shooting star roughly every half minute, only while the background is moving
+    if (!movingOn()) return;
+    const P = 31, n = Math.floor(t / P), start = n * P + h1(n, 1, 9) * P * .65, age = t - start, dur = 1.4;
+    if (age <= 0 || age >= dur) return;
+    const M = Math.max(W, H), dir = h1(n, 5, 9) < .5 ? 1 : -1, ang = (.16 + .2 * h1(n, 4, 9)) * Math.PI;
+    const dx = Math.cos(ang) * dir, dy = Math.sin(ang);
+    const x0 = (.2 + .6 * h1(n, 2, 9)) * W, y0 = (.05 + .3 * h1(n, 3, 9)) * H, p = age / dur;
+    const hx = x0 + dx * p * M * .38, hy = y0 + dy * p * M * .38, tail = M * .11 * Math.sin(Math.PI * Math.min(1, p * 1.4));
+    const fade = Math.sin(Math.PI * p) * k0, c = starC[0];
+    const g = sx.createLinearGradient(hx - dx * tail, hy - dy * tail, hx, hy);
+    g.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},0)`); g.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},${(starA * fade).toFixed(3)})`);
+    sx.strokeStyle = g; sx.lineWidth = 1.6 * dpr; sx.lineCap = 'round';
+    sx.beginPath(); sx.moveTo(hx - dx * tail, hy - dy * tail); sx.lineTo(hx, hy); sx.stroke();
+  }
+  function drawScene() {
+    if (scene === 'stars') return drawStars();
+    if (scene === 'shapes') return drawShapes();
+    sx.clearRect(0, 0, sc.width, sc.height);
+  }
   function drawShapes(now) {
     const W = sc.width, H = sc.height;
     sx.clearRect(0, 0, W, H);
@@ -438,6 +498,7 @@ ambient = (() => {
   function readColours() {
     const cs = getComputedStyle(root); colours = BLOBS.map(b => hex(cs.getPropertyValue(b.v) || '#808080'));
     wire = hex(cs.getPropertyValue('--wire') || '#5a78c8'); wireA = parseFloat(cs.getPropertyValue('--wire-alpha')) || .2;
+    starC = ['--star', '--star2', '--star3'].map(v => hex(cs.getPropertyValue(v) || '#ffffff')); starA = parseFloat(cs.getPropertyValue('--star-alpha')) || .8;
   }
   function size() { const W = 240, H = Math.max(60, Math.round(W * innerHeight / Math.max(1, innerWidth))); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; } }
   function draw(now) {
@@ -460,23 +521,23 @@ ambient = (() => {
   const running = () => moving() || (revealAt && intro() < 1 && !document.hidden);
   function loop(now) {
     raf = 0;
-    if (!running()) { lastFrame = 0; draw(); drawShapes(); return; }
+    if (!running()) { lastFrame = 0; draw(); drawScene(); return; }
     if (moving() && lastFrame) vt += Math.min(now - lastFrame, 100);
     lastFrame = now;
-    if (now - last >= 66) { last = now; draw(); drawShapes(); }
+    if (now - last >= 66) { last = now; draw(); drawScene(); }
     raf = requestAnimationFrame(loop);
   }
   function update() {
     if (!colours.length) readColours();
     size();
     if (running()) { if (!raf) raf = requestAnimationFrame(loop); }
-    else { cancelAnimationFrame(raf); raf = 0; lastFrame = 0; draw(); drawShapes(); }
+    else { cancelAnimationFrame(raf); raf = 0; lastFrame = 0; draw(); drawScene(); }
   }
   sizeShapes();
-  addEventListener('resize', () => { size(); sizeShapes(); draw(); drawShapes(); });
+  addEventListener('resize', () => { size(); sizeShapes(); draw(); drawScene(); });
   addEventListener('focus', update); addEventListener('blur', update);
   document.addEventListener('visibilitychange', update);
-  return { update, reveal() { if (!revealAt) { revealAt = performance.now(); update(); } }, recolour() { readColours(); draw(); drawShapes(); } };
+  return { redraw() { drawScene(); }, update, reveal() { if (!revealAt) { revealAt = performance.now(); update(); } }, recolour() { readColours(); draw(); drawScene(); } };
 })();
 applyMoving();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
@@ -515,7 +576,7 @@ function visible() {
 const filterName = () => ({ all: 'All Notes', pinned: 'Pinned', todo: 'Open Tasks', trash: 'Recently Deleted' }[ui.filter] || book(ui.filter).name);
 
 /* ================= sidebar ================= */
-let thumbS, pillS, pillPlaced = false;
+let thumbS, sceneS, pillS, pillPlaced = false;
 function buildSide() {
   side.innerHTML = `
     <div class="scroll" id="sscroll"><div class="large">Pete's Notes</div><div id="sideMain"></div></div>
@@ -523,12 +584,16 @@ function buildSide() {
       <h3>Appearance</h3>
       <div class="seg" role="radiogroup" aria-label="Theme"><span class="thumb" id="thumb"></span>
         ${THEMES.map(m => `<button role="radio" data-theme-set="${m}" aria-checked="${theme === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
+      <h3 class="h3gap">Background</h3>
+      <div class="seg" role="radiogroup" aria-label="Background"><span class="thumb" id="sceneThumb"></span>
+        ${SCENES.map(m => `<button role="radio" data-scene-set="${m}" aria-checked="${scene === m}">${SCENE_NAMES[m]}</button>`).join('')}</div>
       <label class="toggle"><input type="checkbox" id="movingBg" ${movingOn() ? 'checked' : ''}><span></span>Moving background</label>
       <div id="syncwrap">${syncHTML()}</div>
       <div class="whoami" id="whoami"></div>
       <div class="row2"><button class="glass press" id="importBtn">Import</button><button class="glass press" id="exportBtn">Export</button><button class="glass press" id="clipBtn">Clipper</button><button class="glass press" id="signOutBtn">Sign out</button></div>
     </div>`;
   thumbS = new Spring(THEMES.indexOf(theme), i => $('thumb').style.transform = `translateX(${i * 100}%)`, 1);
+  sceneS = new Spring(SCENES.indexOf(scene), i => $('sceneThumb').style.transform = `translateX(${i * 100}%)`, 1);
   pillS = new Spring(0, y => { const p = $('pill'); if (p) p.style.transform = `translate3d(0,${y}px,0)`; }, 100);
 }
 function renderSide() {
@@ -1191,6 +1256,14 @@ document.addEventListener('click', async e => {
   const t = e.target;
   if (!uid) return;
   if (t === app && ui.drawer) return closeDrawer();
+  const sb_ = t.closest('[data-scene-set]');
+  if (sb_) {
+    scene = sb_.dataset.sceneSet; store.set('petesnotes-scene', scene);
+    sceneS.to(SCENES.indexOf(scene), { damping: .8, response: .36 });
+    side.querySelectorAll('[data-scene-set]').forEach(b => b.setAttribute('aria-checked', b === sb_));
+    ambient.redraw();
+    return;
+  }
   const th = t.closest('[data-theme-set]');
   if (th) {
     theme = th.dataset.themeSet; store.set('petesnotes-theme', theme);
