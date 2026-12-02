@@ -497,3 +497,59 @@ ol.setp li{margin-bottom:6px}
 :root[data-theme="dark"] .brand .logo-d{display:block}
 .card .brand{padding:4px 0 14px;display:flex;justify-content:center}
 .card .brand img{max-width:270px}
+
+/* ---------- voice: delete recording ---------- */
+.body .voice .vdel{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;margin-top:2px;padding:5px 10px 5px 8px;border-radius:999px;
+  font-size:12.5px;font-weight:500;line-height:1;font-family:inherit;color:var(--muted);background:transparent;border:1px solid var(--line);cursor:pointer}
+.body .voice .vdel:hover{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,transparent)}
+.body img[data-att]{cursor:zoom-in}
+
+/* ---------- files tray ---------- */
+.tray{margin:-8px 0 18px}
+.tray[hidden]{display:none}
+.tray-h{display:flex;align-items:center;justify-content:space-between;margin:0 2px 8px;font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.01em}
+.tray-h b{display:inline-grid;place-items:center;min-width:19px;height:19px;padding:0 5px;margin-left:5px;border-radius:999px;background:var(--press);color:var(--fg);font-size:11.5px}
+.tray-all{border:0;background:none;color:var(--accent);font-size:13.5px;font-weight:600;line-height:1;font-family:inherit;cursor:pointer;padding:4px 2px}
+.tray-s{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;margin:0 -2px;scroll-snap-type:x proximity;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.tile{position:relative;flex:0 0 auto;width:96px;height:96px;border-radius:16px;overflow:hidden;scroll-snap-align:start;cursor:pointer;
+  border:1px solid var(--line);background:var(--press) center/cover no-repeat;box-shadow:inset 0 1px 0 var(--glass-shine);padding:0;color:var(--fg)}
+.tile.pdf{background-color:#fff;background-size:cover;background-position:top center}
+.tile .tname{position:absolute;left:0;right:0;bottom:0;padding:16px 7px 6px;font-size:10.5px;font-weight:600;line-height:1.2;text-align:left;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.55))}
+.tile:not(.has) .tname{white-space:normal;color:var(--muted);background:none;top:0;display:flex;align-items:center;padding:8px}
+.tile.has:not(.pdf) .tname{opacity:0}
+.tile .badge{position:absolute;top:6px;left:6px;padding:3px 6px;border-radius:7px;font-size:9.5px;font-weight:700;letter-spacing:.04em;color:#fff;background:#d6453b}
+.tile.off{opacity:.55}
+.tile.add{display:grid;place-items:center;color:var(--accent);background:transparent;border-style:dashed;box-shadow:none}
+.tile.add svg{width:24px;height:24px}
+@media (max-width:700px){.tile{width:84px;height:84px;border-radius:14px}}
+
+/* ---------- full-screen viewer ---------- */
+.viewer{position:fixed;inset:0;z-index:38;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;color:#fff;-webkit-touch-callout:none}
+.vw-bg{position:absolute;inset:0;background:rgba(6,7,10,.97);-webkit-backdrop-filter:blur(30px);backdrop-filter:blur(30px)}
+.vw-track{position:absolute;inset:0;translate:var(--x,0) 0;will-change:translate,transform}
+.vw-slide{position:absolute;top:0;width:100%;height:100%;display:grid;place-items:center;will-change:transform}
+.vw-zoom{display:grid;place-items:center;width:100%;height:100%;transform-origin:50% 50%;will-change:transform}
+.vw-media{display:block;max-width:none;box-shadow:0 10px 40px rgba(0,0,0,.45);background:#fff;-webkit-user-drag:none;pointer-events:none}
+img.vw-media{background:transparent}
+.vw-msg{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:300px;text-align:center;color:rgba(255,255,255,.8);font-size:14px;padding:20px}
+.vw-msg svg{width:40px;height:40px;opacity:.7}.vw-msg b{font-size:15px;color:#fff;word-break:break-word}
+.vw-top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 12px 26px;
+  background:linear-gradient(rgba(0,0,0,.55),transparent);transition:opacity .2s}
+.viewer.bare .vw-top,.viewer.bare .vw-nav{pointer-events:none}
+.viewer.bare .vw-nav{opacity:0}
+.vw-title{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.25}
+.vw-title b{font-size:14.5px;font-weight:600;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vw-title span{font-size:12px;color:rgba(255,255,255,.7);font-variant-numeric:tabular-nums}
+.vw-btn{flex:0 0 auto;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;border:0;cursor:pointer;color:#fff;
+  background:rgba(255,255,255,.14);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.vw-btn svg{width:20px;height:20px}
+.vw-btn[data-vw=del]:hover{color:#ff8a80}
+.vw-nav{position:absolute;top:50%;margin-top:-24px;width:48px;height:48px;border-radius:50%;border:0;display:none;place-items:center;cursor:pointer;color:#fff;
+  background:rgba(255,255,255,.12);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);transition:opacity .2s}
+.vw-nav svg{width:22px;height:22px}.vw-nav.prev{left:16px}.vw-nav.next{right:16px}
+.vw-nav[hidden]{display:none!important}
+@media (hover:hover) and (pointer:fine){.vw-nav{display:grid}}
+.vw-load{position:absolute;inset:0;display:grid;place-items:center}
+.vw-load .spin{width:28px;height:28px;border-radius:50%;border:2.5px solid rgba(255,255,255,.25);border-top-color:#fff;animation:vwspin .8s linear infinite}
+@keyframes vwspin{to{transform:rotate(360deg)}}

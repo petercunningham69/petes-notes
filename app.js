@@ -182,6 +182,7 @@ async function uploadPending() {
   const lost = [];
   for (const a of DB.atts.values()) {
     if (!a._pendingUpload) continue;
+    if (a.deleted_at) { a._pendingUpload = 0; persist('atts', a); continue; }
     const blob = await getBlob(a.id);
     if (!blob || !blob.size) {
       a._tries = (a._tries || 0) + 1;
@@ -236,6 +237,7 @@ async function sync() {
     }
     meta.lastSync = Date.now(); idb.put('meta', 'sync', meta).catch(() => {});
     setSync('idle');
+    prefetchPinned();
   } catch (e) {
     console.error(e);
     const m = String(e.message || e);
@@ -798,6 +800,7 @@ function renderEditor(quiet) {
         <div class="meta" id="meta">${trash ? 'Deleted · ' : ''}Edited ${when(n.updated_at, true)}<br>Created ${when(n.created_at, true)}</div>
         <div class="ttl" id="ttl" contenteditable="${!trash}" spellcheck="true">${esc(nTitle(n))}</div>
         <div class="props" id="props">${propsHTML(n)}</div>
+        <div class="tray" id="tray" hidden></div>
         <div class="body" id="body" contenteditable="${!trash}" spellcheck="true">${DOMPurify.sanitize(nBody(n), PURIFY)}</div>
         ${n.source_url ? `<p style="margin-top:24px;font-size:13px;color:var(--muted)">Clipped from <a href="${esc(n.source_url)}" target="_blank" rel="noopener" style="color:var(--accent);word-break:break-all">${esc(n.source_url)}</a></p>` : ''}
       </div>
@@ -817,6 +820,7 @@ function renderEditor(quiet) {
       <button data-cmd="attach" title="Attach a photo or file">${I.clip}</button>
     </div>`}`;
   resolveAtts($('body'));
+  fillTray(n);
   searchHits(!quiet);
   if (quiet) return;
   const doc = $('doc'), tb = $('tb');
@@ -830,6 +834,7 @@ function renderEditor(quiet) {
 function serializeBody() {
   const b = $('body'); if (!b) return '';
   const c = b.cloneNode(true);
+  c.querySelectorAll('[data-ui]').forEach(el => el.remove());          // on-screen controls are never saved
   c.querySelectorAll('img[data-att],audio[data-att]').forEach(i => i.removeAttribute('src'));
   c.querySelectorAll('a[data-att]').forEach(a => { a.setAttribute('href', '#'); a.removeAttribute('target'); a.removeAttribute('download'); });
   return c.innerHTML;
@@ -854,6 +859,10 @@ function resolveAtts(container) {
   container.querySelectorAll('[data-att]').forEach(async el => {
     const a = DB.atts.get(el.dataset.att);
     if (el.tagName === 'A') { el.innerHTML = I.file.replace('<svg', '<svg width="15" height="15"') + esc(a ? a.filename : el.textContent || 'Attachment'); el.contentEditable = 'false'; }
+    if (el.tagName === 'AUDIO') {
+      const v = el.closest('.voice');
+      if (v && !v.querySelector('[data-vdel]')) v.insertAdjacentHTML('beforeend', `<button class="vdel press" data-ui="1" data-vdel="${esc(el.dataset.att)}" title="Delete this recording (the transcript stays)">${I.trash.replace('<svg', '<svg width="15" height="15"')}Delete recording</button>`);
+    }
     if (!a) return;
     try {
       const url = await attURL(a);
@@ -882,7 +891,379 @@ async function attachFiles(files, { quiet = false, after = '', label = '' } = {}
   resolveAtts($('body'));
   saveFromEditor(); scheduleSync(300);
   if (!quiet) toast(files.length > 1 ? files.length + ' files attached' : 'Attached');
+  fillTray(n);
   return ids;
+}
+
+/* ---------- site files: tray + full-screen viewer ---------- */
+const isPDF = a => !!a && (a.mime === 'application/pdf' || /\.pdf$/i.test(a.filename || ''));
+const isViewable = a => !!a && !a.deleted_at && (/^image\//.test(a.mime || '') || isPDF(a));
+function noteFiles(n) {
+  const html = (n.id === ui.current && $('body')) ? $('body').innerHTML : (n._plain ? n._plain.body : n.body) || '';
+  const pos = a => { const i = html.indexOf(a.id); return i < 0 ? 1e12 : i; };
+  return [...DB.atts.values()].filter(a => a.note_id === n.id && isViewable(a))
+    .sort((a, b) => (pos(a) - pos(b)) || String(a.created_at).localeCompare(String(b.created_at)));
+}
+const thumbs = new Map();
+let pdfjsP;
+function pdfjs() {
+  return pdfjsP || (pdfjsP = import(new URL('vendor/pdfjs/pdf.min.mjs', location.href).href).then(m => { m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', location.href).href; return m; }).catch(e => { pdfjsP = null; throw e; }));
+}
+const pdfDocs = new Map();
+function pdfDoc(a) {
+  if (!pdfDocs.has(a.id)) pdfDocs.set(a.id, (async () => {
+    const lib = await pdfjs();
+    const buf = await (await fetch(await attURL(a))).arrayBuffer();
+    return lib.getDocument({ data: buf, isEvalSupported: false, standardFontDataUrl: new URL('vendor/pdfjs/standard_fonts/', location.href).href }).promise;
+  })().catch(e => { pdfDocs.delete(a.id); throw e; }));
+  return pdfDocs.get(a.id);
+}
+async function makeThumb(a) {
+  if (thumbs.has(a.id)) return thumbs.get(a.id);
+  const T = 220; let url;
+  if (isPDF(a)) {
+    const page = await (await pdfDoc(a)).getPage(1);
+    const v0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: T / Math.max(v0.width, v0.height) });
+    const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: x, viewport: vp }).promise;
+    url = c.toDataURL('image/jpeg', .8);
+  } else {
+    const img = new Image(); img.src = await attURL(a); await img.decode();
+    const k = T / Math.max(1, Math.min(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * Math.min(1, k))); c.height = Math.max(1, Math.round(img.naturalHeight * Math.min(1, k)));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    url = c.toDataURL('image/jpeg', .8);
+  }
+  thumbs.set(a.id, url); return url;
+}
+function fillTray(n) {
+  const t = $('tray'); if (!t || !n || n.id !== ui.current) return;
+  const fs = noteFiles(n);
+  t.hidden = !fs.length;
+  if (!fs.length) { t.innerHTML = ''; return; }
+  t.innerHTML = `<div class="tray-h"><span>Files <b>${fs.length}</b></span><button class="tray-all press" data-view="${fs[0].id}">View</button></div>
+    <div class="tray-s">${fs.map(a => `<button class="tile press${isPDF(a) ? ' pdf' : ''}" data-view="${a.id}" title="${esc(a.filename)}"><span class="tname">${esc(a.filename)}</span>${isPDF(a) ? '<span class="badge">PDF</span>' : ''}</button>`).join('')}<button class="tile add press" data-trayadd title="Add photos or PDFs" aria-label="Add photos or PDFs">${I.plus}</button></div>`;
+  t.querySelectorAll('.tile[data-view]').forEach(async el => {
+    const a = DB.atts.get(el.dataset.view);
+    try { const u = await makeThumb(a); el.style.backgroundImage = `url("${u}")`; el.classList.add('has'); }
+    catch (_) { el.classList.add('off'); }
+  });
+}
+function deleteAttachment(n, id) {
+  const a = DB.atts.get(id);
+  const b = n && n.id === ui.current && $('body');
+  if (b) { b.querySelectorAll('[data-att]').forEach(el => { if (el.dataset.att === id) (el.closest('.voice') || el).remove(); }); saveFromEditor(); }
+  if (a) {
+    const pending = a._pendingUpload;
+    a.deleted_at = nowISO(); a._pendingUpload = 0; markDirty('atts', a);
+    idb.del('blobs', id).catch(() => {});
+    const u = blobURLs.get(id); if (u) { blobURLs.delete(id); setTimeout(() => URL.revokeObjectURL(u), 1000); }
+    thumbs.delete(id); pdfDocs.delete(id);
+    if (!pending && a.path) sb.storage.from('attachments').remove([a.path]).catch(() => {});
+  }
+  if (n) fillTray(n);
+}
+// pinned notes keep their files on this device, so they open on site without signal
+let prefetching = false;
+async function prefetchPinned() {
+  if (prefetching || !navigator.onLine || !uid) return; prefetching = true;
+  try {
+    const pinned = new Set([...DB.notes.values()].filter(n => n.pinned && !n.deleted_at).map(n => n.id));
+    const todo = [...DB.atts.values()].filter(a => pinned.has(a.note_id) && !a.deleted_at && !a._lost && !a._pendingUpload && a.path && (a.size || 0) < 80e6);
+    if (todo.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    for (const a of todo) {
+      if (await idb.get('blobs', a.id).catch(() => null)) continue;
+      const { data, error } = await sb.storage.from('attachments').download(a.path);
+      if (!error && data && data.size) await putBlob(a.id, data);
+    }
+  } catch (e) { console.warn('[offline files]', e); } finally { prefetching = false; }
+}
+
+function openViewer(n, startId) {
+  const files = noteFiles(n); if (!files.length) return;
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const MAXPX = coarse ? 12e6 : 16e6, MAXS = 8, GAP = 28;
+  const v = document.createElement('div'); v.className = 'viewer'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); v.tabIndex = -1;
+  v.innerHTML = `<div class="vw-bg"></div><div class="vw-track"></div>
+    <div class="vw-top"><button class="vw-btn press" data-vw="close" aria-label="Close">${I.close}</button>
+      <div class="vw-title"><b></b><span></span></div>
+      <a class="vw-btn press" data-vw="open" aria-label="Open original" title="Open original" target="_blank" rel="noopener">${sv('<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>')}</a>
+      <button class="vw-btn press" data-vw="del" aria-label="Delete file" title="Delete file">${I.trash}</button></div>
+    <button class="vw-nav prev press" data-vw="prev" aria-label="Previous">${I.back}</button><button class="vw-nav next press" data-vw="next" aria-label="Next">${I.chev}</button>
+    <div class="vw-load"><span class="spin"></span></div>`;
+  document.body.appendChild(v);
+  const trackEl = v.querySelector('.vw-track'), bg = v.querySelector('.vw-bg'), top = v.querySelector('.vw-top');
+  let slides = [], idx = 0, W = innerWidth, H = innerHeight, closed = false, chrome = true;
+  const blockGesture = e => e.preventDefault();
+  document.addEventListener('gesturestart', blockGesture); document.addEventListener('gesturechange', blockGesture);
+
+  // open/close motion
+  const openS = new Spring(0, p => { bg.style.opacity = clamp01(p); trackEl.style.opacity = clamp01(p * 1.3); trackEl.style.transform = `translate3d(0,${(1 - p) * 40}px,0) scale(${.92 + .08 * p})`; top.style.opacity = chrome ? clamp01(p) : 0; }, 1);
+  openS.to(1, { damping: .9, response: .42 });
+  const close = () => {
+    if (closed) return; closed = true;
+    const i = layers.indexOf(close); if (i >= 0) layers.splice(i, 1);
+    document.removeEventListener('gesturestart', blockGesture); document.removeEventListener('gesturechange', blockGesture);
+    removeEventListener('resize', onResize); removeEventListener('keydown', onKey);
+    slides.forEach(x => { if (x.task) { try { x.task.cancel(); } catch (_) {} } });
+    const s = cur(); const dy = s ? s.dy || 0 : 0;
+    const out = new Spring(1, p => { bg.style.opacity = clamp01(p) * (s && s.dy ? 1 - Math.min(1, dy / H * 1.6) : 1); v.style.opacity = clamp01(p * 1.2); if (s && dy) s.el.style.transform = `translate3d(0,${dy + (1 - p) * H * .4}px,0) scale(${1 - Math.min(.3, dy / H * .4)})`; else trackEl.style.transform = `translate3d(0,${(1 - p) * 30}px,0) scale(${.94 + .06 * p})`; }, 1);
+    out.to(0, { damping: 1, response: .3, done() { slides.forEach(release); v.remove(); } });
+  };
+  layers.push(close);
+
+  // slides
+  const cur = () => slides[idx];
+  const xS = new Spring(0, x => trackEl.style.setProperty('--x', x + 'px'), 100);
+  function build() {
+    trackEl.innerHTML = '';
+    slides.forEach((s, i) => {
+      s.el = document.createElement('div'); s.el.className = 'vw-slide'; s.el.style.left = `calc(${i} * (100% + ${GAP}px))`;
+      s.el.innerHTML = '<div class="vw-zoom"></div>'; s.z = s.el.firstChild;
+      s.s = 1; s.tx = 0; s.ty = 0; s.dy = 0; s.loaded = false;
+      trackEl.appendChild(s.el);
+    });
+  }
+  const label = s => s.page ? `Page ${s.page} of ${s.pages}` : (s.a.mime || '').split('/')[1]?.toUpperCase() || '';
+  function updateChrome() {
+    const s = cur(); if (!s) return;
+    top.querySelector('b').textContent = s.a.filename;
+    top.querySelector('span').textContent = [label(s), slides.length > 1 ? `${idx + 1} of ${slides.length}` : ''].filter(Boolean).join(' · ');
+    v.querySelector('.prev').hidden = idx === 0; v.querySelector('.next').hidden = idx === slides.length - 1;
+    const o = top.querySelector('[data-vw=open]');
+    attURL(s.a).then(u => { o.href = u; o.setAttribute('download', s.a.filename); }).catch(() => o.removeAttribute('href'));
+  }
+  function fit(s) { // size of the media at zoom 1
+    const nw = s.nw || 1, nh = s.nh || 1, px = coarse ? 0 : 84, py = coarse ? 0 : 70, k = Math.min((W - px * 2) / nw, (H - py * 2) / nh);
+    return { w: nw * k, h: nh * k };
+  }
+  function layout(s) {
+    if (!s.media) return;
+    const f = fit(s); s.media.style.width = f.w + 'px'; s.media.style.height = f.h + 'px';
+  }
+  function applyZ(s) { s.z.style.transform = `translate3d(${s.tx}px,${s.ty}px,0) scale(${s.s})`; }
+  function limits(s, sc = s.s) { const f = fit(s); return { x: Math.max(0, (f.w * sc - W) / 2), y: Math.max(0, (f.h * sc - H) / 2) }; }
+  const clampT = (s, sc, tx, ty) => { const L = limits(s, sc); return [Math.max(-L.x, Math.min(L.x, tx)), Math.max(-L.y, Math.min(L.y, ty))]; };
+  async function load(s) {
+    if (s.loaded || s.loading) return; s.loading = true;
+    try {
+      if (s.page) {
+        const doc = await pdfDoc(s.a); s.pg = await doc.getPage(s.page);
+        const vp = s.pg.getViewport({ scale: 1 }); s.nw = vp.width; s.nh = vp.height;
+        await renderPDF(s, 1);
+      } else {
+        const img = new Image(); img.className = 'vw-media'; img.draggable = false; img.alt = s.a.filename;
+        img.src = await attURL(s.a); await img.decode().catch(() => {});
+        s.nw = img.naturalWidth; s.nh = img.naturalHeight; s.media = img; s.z.appendChild(img); layout(s);
+      }
+      s.loaded = true;
+    } catch (e) {
+      s.z.innerHTML = `<div class="vw-msg">${I.file}<b>${esc(s.a.filename)}</b><span>${e && e.message === 'locked' ? 'Unlock the locked notebook to view this file' : 'This file isn’t available on this device yet. Connect to the internet and try again.'}</span></div>`;
+    } finally { s.loading = false; }
+  }
+  async function renderPDF(s, zoom) {
+    const f = fit(s), dpr = Math.min(3, devicePixelRatio || 1);
+    let scale = f.w / s.nw * dpr * Math.max(1.25, zoom);
+    const px = s.nw * s.nh * scale * scale; if (px > MAXPX) scale *= Math.sqrt(MAXPX / px);
+    if (s.rscale && scale <= s.rscale * 1.05) return;
+    if (s.task) { try { s.task.cancel(); } catch (_) {} }
+    const vp = s.pg.getViewport({ scale });
+    const c = document.createElement('canvas'); c.className = 'vw-media'; c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    s.task = s.pg.render({ canvasContext: x, viewport: vp });
+    try { await s.task.promise; } catch (e) { c.width = c.height = 0; if (e && e.name === 'RenderingCancelledException') return; throw e; } finally { s.task = null; }
+    if (closed || !s.el) { c.width = c.height = 0; return; }
+    if (s.media) { if (s.media.tagName === 'CANVAS') { s.media.width = s.media.height = 0; } s.media.replaceWith(c); } else s.z.appendChild(c);
+    s.media = c; s.rscale = scale; layout(s);
+  }
+  function release(s) {
+    if (s.task) { try { s.task.cancel(); } catch (_) {} s.task = null; }
+    if (s.media && s.media.tagName === 'CANVAS') { s.media.width = s.media.height = 0; s.media.remove(); s.media = null; s.loaded = false; s.rscale = 0; }
+  }
+  function settle() { // keep the current page and its neighbours ready, free the rest
+    slides.forEach((s, i) => { if (Math.abs(i - idx) <= 1) load(s); else if (Math.abs(i - idx) > 2) release(s); });
+  }
+  function go(i, velocity) {
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    const prev = cur();
+    if (prev && i !== idx && prev.s !== 1) { prev.s = 1; prev.tx = prev.ty = 0; applyZ(prev); }
+    idx = i; updateChrome(); settle();
+    xS.to(-idx * (W + GAP), { damping: 1, response: .38, velocity });
+  }
+  function zoomTo(s, sc, ax, ay, { animate = true } = {}) { // ax/ay: anchor relative to the slide centre
+    sc = Math.max(1, Math.min(MAXS, sc));
+    const qx = (ax - s.tx) / s.s, qy = (ay - s.ty) / s.s;
+    const [tx, ty] = clampT(s, sc, ax - sc * qx, ay - sc * qy);
+    animateZ(s, sc, tx, ty, animate);
+  }
+  function animateZ(s, sc, tx, ty, animate = true, velocity) {
+    const a = { s: s.s, tx: s.tx, ty: s.ty };
+    if (s.zs) s.zs.stop();
+    const end = () => { if (s.page && s.s > 1.3) renderPDF(s, s.s).catch(() => {}); };
+    if (!animate) { s.s = sc; s.tx = tx; s.ty = ty; applyZ(s); end(); return; }
+    s.zs = new Spring(0, p => { s.s = a.s + (sc - a.s) * p; s.tx = a.tx + (tx - a.tx) * p; s.ty = a.ty + (ty - a.ty) * p; applyZ(s); }, 1);
+    s.zs.to(1, { damping: 1, response: .36, velocity, done: end });
+  }
+
+  // gestures: swipe between files, pinch and double-tap to zoom, drag to pan, pull down to close
+  const pts = new Map(); let g = null, lastTap = 0, tapTimer = 0;
+  const rel = (x, y) => [x - W / 2, y - H / 2];
+  v.addEventListener('pointerdown', e => {
+    if (e.target.closest('.vw-top,.vw-nav')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { v.setPointerCapture(e.pointerId); } catch (_) {}
+    const s = cur(); if (!s) return;
+    xS.stop(); if (s.zs) s.zs.stop();
+    if (pts.size === 2) {
+      const [p1, p2] = [...pts.values()];
+      g = { mode: 'pinch', d0: Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1, m0: rel((p1.x + p2.x) / 2, (p1.y + p2.y) / 2), s0: s.s, tx0: s.tx, ty0: s.ty, moved: true };
+    } else if (pts.size === 1) {
+      g = { mode: null, x0: e.clientX, y0: e.clientY, t0: performance.now(), tx0: s.tx, ty0: s.ty, X0: xS.v, hist: [], moved: false };
+    }
+  });
+  v.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId) || !g) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const s = cur(); if (!s) return;
+    if (g.mode === 'pinch' && pts.size >= 2) {
+      const [p1, p2] = [...pts.values()];
+      const d = Math.hypot(p2.x - p1.x, p2.y - p1.y), m = rel((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+      let sc = g.s0 * d / g.d0;
+      if (sc < 1) sc = 1 - rubber(1 - sc, 1, .5); if (sc > MAXS) sc = MAXS + rubber(sc - MAXS, MAXS, .3);
+      const qx = (g.m0[0] - g.tx0) / g.s0, qy = (g.m0[1] - g.ty0) / g.s0;
+      s.s = sc; s.tx = m[0] - sc * qx; s.ty = m[1] - sc * qy; applyZ(s); return;
+    }
+    if (pts.size !== 1) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    g.hist.push([e.timeStamp, e.clientX, e.clientY]); while (g.hist.length > 2 && e.timeStamp - g.hist[0][0] > 100) g.hist.shift();
+    if (!g.mode) {
+      if (Math.hypot(dx, dy) < 8) return;
+      g.moved = true;
+      const horiz = Math.abs(dx) > Math.abs(dy), L = limits(s);
+      if (s.s > 1.01) g.mode = horiz && ((dx < 0 && s.tx <= -L.x + 1) || (dx > 0 && s.tx >= L.x - 1)) ? 'swipe' : 'pan';
+      else g.mode = horiz ? 'swipe' : dy > 0 ? 'dismiss' : 'none';
+      g.x0 = e.clientX; g.y0 = e.clientY; g.tx0 = s.tx; g.ty0 = s.ty; g.X0 = xS.v;
+      return;
+    }
+    const ddx = e.clientX - g.x0, ddy = e.clientY - g.y0;
+    if (g.mode === 'swipe') {
+      let x = g.X0 + ddx; const min = -(slides.length - 1) * (W + GAP);
+      if (x > 0) x = rubber(x, W); else if (x < min) x = min - rubber(min - x, W);
+      xS.hold(x);
+    } else if (g.mode === 'pan') {
+      const L = limits(s); let tx = g.tx0 + ddx, ty = g.ty0 + ddy;
+      if (tx > L.x) tx = L.x + rubber(tx - L.x, W); if (tx < -L.x) tx = -L.x - rubber(-L.x - tx, W);
+      if (ty > L.y) ty = L.y + rubber(ty - L.y, H); if (ty < -L.y) ty = -L.y - rubber(-L.y - ty, H);
+      s.tx = tx; s.ty = ty; applyZ(s);
+    } else if (g.mode === 'dismiss') {
+      s.dy = Math.max(0, ddy); const k = Math.min(1, s.dy / H);
+      s.el.style.transform = `translate3d(${ddx * .5}px,${s.dy}px,0) scale(${1 - k * .3})`;
+      bg.style.opacity = 1 - Math.min(1, k * 1.6); top.style.opacity = chrome ? 1 - Math.min(1, k * 4) : 0;
+    }
+    e.preventDefault();
+  });
+  const up = e => {
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId);
+    const s = cur(); if (!s || !g) return;
+    if (g.mode === 'pinch') {
+      if (pts.size === 1) { // carry on panning with the remaining finger
+        const p = [...pts.values()][0];
+        g = { mode: s.s > 1.01 ? 'pan' : 'none', x0: p.x, y0: p.y, t0: performance.now(), tx0: s.tx, ty0: s.ty, X0: xS.v, hist: [], moved: true };
+        return;
+      }
+      if (pts.size === 0) {
+        const sc = Math.max(1, Math.min(MAXS, s.s));
+        if (sc === 1) animateZ(s, 1, 0, 0); else { const [tx, ty] = clampT(s, sc, s.tx * (sc / s.s), s.ty * (sc / s.s)); animateZ(s, sc, tx, ty); }
+        g = null;
+      }
+      return;
+    }
+    if (pts.size) return;
+    let vx = 0, vy = 0; const h = g.hist;
+    if (h.length > 1) { const a = h[0], b = h[h.length - 1]; if (b[0] > a[0]) { vx = (b[1] - a[1]) / (b[0] - a[0]) * 1000; vy = (b[2] - a[2]) / (b[0] - a[0]) * 1000; } }
+    const mode = g.mode, moved = g.moved, t0 = g.t0; g = null;
+    if (mode === 'swipe') {
+      const proj = xS.v + project(vx, .99);
+      let i = Math.round(-proj / (W + GAP)); i = Math.max(idx - 1, Math.min(idx + 1, i));
+      go(i, vx);
+    } else if (mode === 'pan') {
+      const [tx, ty] = clampT(s, s.s, s.tx + project(vx, .995) * .6, s.ty + project(vy, .995) * .6);
+      animateZ(s, s.s, tx, ty);
+    } else if (mode === 'dismiss') {
+      if (s.dy > H * .18 || vy > 700) close();
+      else { const d0 = s.dy; const sp = new Spring(1, p => { s.dy = d0 * p; s.el.style.transform = p ? `translate3d(0,${s.dy}px,0) scale(${1 - Math.min(1, s.dy / H) * .3})` : ''; bg.style.opacity = 1 - Math.min(1, s.dy / H * 1.6); top.style.opacity = chrome ? 1 - Math.min(1, s.dy / H * 4) : 0; }, 1); sp.to(0, { damping: 1, response: .32 }); }
+    } else if (!moved && performance.now() - t0 < 350 && e.type === 'pointerup') {
+      const now = performance.now();
+      if (now - lastTap < 300) { // double tap
+        clearTimeout(tapTimer); lastTap = 0;
+        const [ax, ay] = rel(e.clientX, e.clientY);
+        if (s.s > 1.05) animateZ(s, 1, 0, 0); else zoomTo(s, 2.5, ax, ay);
+      } else {
+        lastTap = now;
+        tapTimer = setTimeout(() => { chrome = !chrome; v.classList.toggle('bare', !chrome); top.style.opacity = chrome ? 1 : 0; }, 300);
+      }
+    }
+  };
+  v.addEventListener('pointerup', up); v.addEventListener('pointercancel', up);
+  v.addEventListener('wheel', e => {
+    const s = cur(); if (!s || !s.media) return; e.preventDefault();
+    const [ax, ay] = rel(e.clientX, e.clientY);
+    if (e.ctrlKey || e.metaKey || s.s > 1.01 || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      zoomTo(s, s.s * Math.exp(-e.deltaY * (e.ctrlKey ? .012 : .0025)), ax, ay, { animate: false });
+    } else if (Math.abs(e.deltaX) > 30 && !v._wheelLock) { v._wheelLock = 1; setTimeout(() => v._wheelLock = 0, 450); go(idx + (e.deltaX > 0 ? 1 : -1)); }
+  }, { passive: false });
+  v.addEventListener('click', e => {
+    const b = e.target.closest('[data-vw]'); if (!b) return;
+    const k = b.dataset.vw;
+    if (k === 'close') close();
+    else if (k === 'prev') go(idx - 1);
+    else if (k === 'next') go(idx + 1);
+    else if (k === 'open' && !b.href) { e.preventDefault(); toast('This file isn’t available offline'); }
+    else if (k === 'del') {
+      const s = cur(); if (!s) return;
+      menu(b, `Delete “${s.a.filename}”? It will be removed from this note on all your devices.`, [{ label: 'Delete file', danger: true, run: () => {
+        const id = s.a.id; deleteAttachment(n, id);
+        const keep = slides.filter(x => x.a.id !== id); slides.filter(x => x.a.id === id).forEach(release);
+        if (!keep.length) return close();
+        const first = slides.findIndex(x => x.a.id === id);
+        slides = keep; build(); idx = Math.min(first, slides.length - 1); xS.set(-idx * (W + GAP)); updateChrome(); settle(); toast('File deleted');
+      } }]);
+    }
+  });
+  const onKey = e => {
+    if (closed || document.querySelector('.scrim')) return;
+    const s = cur();
+    if (e.key === 'ArrowRight') { e.preventDefault(); go(idx + 1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
+    else if ((e.key === '+' || e.key === '=') && s) zoomTo(s, s.s * 1.6, 0, 0);
+    else if ((e.key === '-' || e.key === '_') && s) zoomTo(s, s.s / 1.6, 0, 0);
+    else if (e.key === '0' && s) animateZ(s, 1, 0, 0);
+  };
+  addEventListener('keydown', onKey);
+  const onResize = () => {
+    W = innerWidth; H = innerHeight;
+    slides.forEach(s => { s.s = 1; s.tx = s.ty = 0; if (s.z) applyZ(s); layout(s); });
+    xS.set(-idx * (W + GAP));
+  };
+  addEventListener('resize', onResize);
+  v.focus();
+
+  // gather the slides: every image, and every page of every PDF
+  (async () => {
+    const out = [];
+    await Promise.all(files.map(async a => {
+      if (!isPDF(a)) { out.push({ a, order: [files.indexOf(a), 0] }); return; }
+      try { const d = await pdfDoc(a); for (let p = 1; p <= d.numPages; p++) out.push({ a, page: p, pages: d.numPages, order: [files.indexOf(a), p] }); }
+      catch (_) { out.push({ a, order: [files.indexOf(a), 0], broken: true }); }
+    }));
+    if (closed) return;
+    out.sort((x, y) => (x.order[0] - y.order[0]) || (x.order[1] - y.order[1]));
+    slides = out; build();
+    idx = Math.max(0, slides.findIndex(s => s.a.id === startId));
+    v.querySelector('.vw-load').remove();
+    xS.set(-idx * (W + GAP)); updateChrome(); settle();
+  })();
 }
 
 /* ---------- saving ---------- */
@@ -1045,6 +1426,7 @@ function toast(msg) {
 /* ================= note & notebook actions ================= */
 function togglePin(n) {
   n.pinned = !n.pinned; markDirty('notes', n); renderList(); renderSide();
+  if (n.pinned) prefetchPinned();
   const b = $('pinBtn');
   if (b && ui.current === n.id) { b.innerHTML = n.pinned ? I.pinfill : I.pin; b.classList.toggle('pinned', n.pinned); b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); }
   toast(n.pinned ? 'Pinned' : 'Unpinned');
@@ -1300,7 +1682,14 @@ document.addEventListener('click', async e => {
   if (t.closest('#back')) return goBack();
 
   const n = DB.notes.get(ui.current); if (!n) return;
+  const vdel = t.closest('[data-vdel]');
+  if (vdel) { e.preventDefault(); const id = vdel.dataset.vdel; return menu(vdel, 'Delete this recording? The transcript stays in the note.', [{ label: 'Delete recording', danger: true, run: () => { deleteAttachment(n, id); toast('Recording deleted'); } }]); }
+  const tile = t.closest('[data-view]'); if (tile) return openViewer(n, tile.dataset.view);
+  if (t.closest('[data-trayadd]')) { $('filein').value = ''; $('filein').click(); return; }
+  const inImg = t.closest('#body img[data-att]');
+  if (inImg && isViewable(DB.atts.get(inImg.dataset.att))) { e.preventDefault(); return openViewer(n, inImg.dataset.att); }
   const attA = t.closest('#body a[data-att]');
+  if (attA && isViewable(DB.atts.get(attA.dataset.att))) { e.preventDefault(); return openViewer(n, attA.dataset.att); }
   if (attA && !attA.href.startsWith('blob:')) { e.preventDefault(); toast('Attachment not available offline'); return; }
   if (attA) return;
   if (t.closest('#body a[href]') && !t.closest('[data-att]')) { const a = t.closest('a'); if (e.metaKey || e.ctrlKey || !editor.contains(document.activeElement)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); } return; }
