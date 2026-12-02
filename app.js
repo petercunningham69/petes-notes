@@ -1458,6 +1458,7 @@ async function start(user) {
   renderSide(); renderList({ enter: true }); renderEditor(); applyNav(0); applyDrawer(0);
   await sync();
   if (!ui.current && !narrow()) { const first = visible()[0]; if (first) { ui.current = first.id; renderEditor(); renderList(); } }
+  setTimeout(() => resumeTranscriptions().catch(e => console.warn('[voice]', e)), 1500);
   handleIncomingClip();
 }
 async function signOut() {
@@ -1850,26 +1851,30 @@ const progress = p => {
     post('load', { loaded: l, total: t });
   }
 };
+let cfg = { model: 'onnx-community/whisper-base', english: false, gpu: true };
 async function load(forceWasm) {
   if (asr && !forceWasm) return asr;
-  if (!forceWasm) { try { if (navigator.gpu && await navigator.gpu.requestAdapter()) device = 'webgpu'; } catch (_) {} }
-  else device = 'wasm';
+  device = 'wasm';
+  if (!forceWasm && cfg.gpu) { try { if (navigator.gpu && await navigator.gpu.requestAdapter()) device = 'webgpu'; } catch (_) {} }
   post('stage', { text: 'Loading the speech model…', device });
   if (device === 'webgpu') {
-    try { asr = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', { device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback: progress }); return asr; }
+    try { asr = await pipeline('automatic-speech-recognition', cfg.model, { device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback: progress }); return asr; }
     catch (e) { post('log', { text: 'WebGPU failed, using CPU: ' + ((e && e.message) || e) }); device = 'wasm'; }
   }
-  asr = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', { dtype: 'q8', progress_callback: progress });
+  asr = await pipeline('automatic-speech-recognition', cfg.model, { dtype: 'q8', device: 'wasm', progress_callback: progress });
   return asr;
 }
 async function run(audio, forceWasm) {
   const m = await load(forceWasm);
   post('stage', { text: 'Listening to the recording…', device });
   const streamer = new WhisperTextStreamer(m.tokenizer, { skip_prompt: true, callback_function: text => post('partial', { text }), on_chunk_start: () => post('tick') });
-  const out = await m(audio, { chunk_length_s: 30, stride_length_s: 5, language: 'english', task: 'transcribe', streamer });
+  const opts = { chunk_length_s: 30, stride_length_s: 5, streamer };
+  if (!cfg.english) { opts.language = 'english'; opts.task = 'transcribe'; }   // English-only models take no language option
+  const out = await m(audio, opts);
   return Array.isArray(out) ? out.map(o => o.text).join(' ') : out.text;
 }
 self.onmessage = async ({ data }) => {
+  if (data.cfg) cfg = data.cfg;
   let text;
   try { text = await run(data.audio.slice(0), false); }
   catch (e) {
@@ -1882,6 +1887,13 @@ self.onmessage = async ({ data }) => {
   post('done', { id: data.id, text });
 };`;
 let whisper = null, whisperReady = false;
+// iPhones and iPads get a smaller English model on the processor: the full model can use enough
+// memory that iOS restarts the app part-way through, which used to leave notes stuck on "Transcribing…"
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const WHISPER_CFG = IOS ? { model: 'Xenova/whisper-tiny.en', english: true, gpu: false } : { model: 'onnx-community/whisper-base', english: false, gpu: true };
+const TX_KEY = 'petesnotes-tx-tries';
+const txTries = () => store.get(TX_KEY, {});
+function txMark(attId, v) { const m = txTries(); if (v === null) delete m[attId]; else m[attId] = v; store.set(TX_KEY, m); }
 const whisperQueue = [];
 let whisperBusy = false;
 function whisperWorker() {
@@ -1909,6 +1921,7 @@ async function pumpWhisper() {
   if (whisperBusy || !whisperQueue.length) return;
   whisperBusy = true;
   const job = whisperQueue.shift();
+  txMark(job.attId, (txTries()[job.attId] || 0) + 1);   // cleared when this job finishes either way
   const t0 = Date.now();
   let stage = 'Preparing the recording…', partial = '', lastHeard = Date.now(), timer = 0;
   const show = () => {
@@ -1939,14 +1952,17 @@ async function pumpWhisper() {
       w.onerror = e => { e.preventDefault && e.preventDefault(); bad(new Error(e.message || 'the speech tools couldn’t start')); };
       w.onmessageerror = () => bad(new Error('the recording couldn’t be passed to the speech model'));
       stage = 'Loading the speech tools…'; show();
-      w.postMessage({ id: job.attId, audio });
+      w.postMessage({ id: job.attId, audio, cfg: WHISPER_CFG });
     });
     clearInterval(timer);
+    txMark(job.attId, null);
+    if (IOS && whisper) { whisper.terminate(); whisper = null; }      // give the memory back on iPhone
     const html = transcriptHTML(text);
     editTranscript(job.noteId, job.attId, html || '<p><em>No speech was heard in this recording.</em></p>', false);
     if (html) toast('Voice note transcribed');
   } catch (err) {
     clearInterval(timer);
+    txMark(job.attId, null);
     console.error('[voice]', err);
     const m = String(err.message || err);
     const msg = !navigator.onLine ? 'you seem to be offline' : /Failed to fetch|NetworkError|Load failed|import/i.test(m) ? 'the speech model couldn’t be downloaded' : m.slice(0, 120);
@@ -1955,11 +1971,30 @@ async function pumpWhisper() {
     if (whisper) { whisper.terminate(); whisper = null; }
   } finally { whisperBusy = false; pumpWhisper(); }
 }
+async function resumeTranscriptions() {
+  const tries = txTries();
+  for (const n of DB.notes.values()) {
+    if (n.deleted_at || (isLocked(n) && !n._plain)) continue;
+    const body = nBody(n); if (!body.includes('transcript pending')) continue;
+    for (const [, attId] of body.matchAll(/class="transcript pending" data-for="([^"]+)"/g)) {
+      if (whisperQueue.some(j => j.attId === attId)) continue;
+      const a = DB.atts.get(attId);
+      if ((tries[attId] || 0) >= 2 || !a) {   // it was cut off twice: don't keep retrying by itself
+        txMark(attId, null);
+        editTranscript(n.id, attId, '<p><em>Transcription was interrupted. Use ••• → Transcribe recordings again to try once more.</em></p>', false);
+        continue;
+      }
+      try { const blob = await (await fetch(await attURL(a))).blob(); transcribeInto(n.id, attId, blob); }
+      catch (_) { editTranscript(n.id, attId, '<p><em>Transcription was interrupted. Use ••• → Transcribe recordings again when you’re online.</em></p>', false); }
+    }
+  }
+}
 async function retranscribeNote(n) {
   const ids = [...nBody(n).matchAll(/<audio[^>]*data-att="([^"]+)"/g)].map(m => m[1]);
   if (!ids.length) return;
   for (const id of ids) {
     const a = DB.atts.get(id); if (!a) continue;
+    txMark(id, null);
     try { const blob = await (await fetch(await attURL(a))).blob(); transcribeInto(n.id, id, blob); }
     catch (_) { toast('A recording isn’t available offline'); }
   }
