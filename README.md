@@ -1,4 +1,4 @@
-# Pete's Notes
+# Archimedia Notes
 
 Peter's own notes app: notebooks, tags, job numbers, checklists, attachments and an encrypted locked notebook.
 Works offline and syncs between PC, laptop, iPhone and iPad through Supabase. Live at https://notes.archimedia.ie

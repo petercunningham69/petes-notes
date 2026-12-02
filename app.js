@@ -1,5 +1,5 @@
 'use strict';
-/* Pete's Notes: offline-first notes app with Supabase sync */
+/* Archimedia Notes: offline-first notes app with Supabase sync */
 
 const SUPABASE_URL = 'https://ehvtvpfhcfwfukllixtu.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_ovVh5sgipXnyND4F0puuRQ_VrwHinip';
@@ -579,7 +579,7 @@ const filterName = () => ({ all: 'All Notes', pinned: 'Pinned', todo: 'Open Task
 let thumbS, sceneS, pillS, pillPlaced = false;
 function buildSide() {
   side.innerHTML = `
-    <div class="scroll" id="sscroll"><div class="large">Pete's Notes</div><div id="sideMain"></div></div>
+    <div class="scroll" id="sscroll"><div class="brand"><img class="logo-l" src="icons/logo.png" alt="Archimedia Notes" width="1070" height="245"><img class="logo-d" src="icons/logo-dark.png" alt="" width="1070" height="245"></div><div id="sideMain"></div></div>
     <div class="sidefoot">
       <h3>Appearance</h3>
       <div class="seg" role="radiogroup" aria-label="Theme"><span class="thumb" id="thumb"></span>
@@ -737,7 +737,7 @@ function renderList({ enter = false } = {}) {
   const ns = visible(), total = ns.length, shownNs = ns.slice(0, ui.limit);
   const pinned = ui.filter === 'trash' ? [] : shownNs.filter(n => n.pinned), rest = shownNs.filter(n => ui.filter === 'trash' || !n.pinned);
   const empty = DB.notes.size === 0 || [...DB.notes.values()].every(n => n.source_id === VAULT)
-    ? `<div class="empty"><b style="display:block;color:var(--fg);font-size:18px;margin-bottom:6px">Welcome to Pete's Notes</b>Bring your notes across from Joplin, or start writing.<br><br><button class="gbtn glass tint press" id="emptyImport" style="padding:0 18px">Import notes</button></div>`
+    ? `<div class="empty"><b style="display:block;color:var(--fg);font-size:18px;margin-bottom:6px">Welcome to Archimedia Notes</b>Bring your notes across from Joplin, or start writing.<br><br><button class="gbtn glass tint press" id="emptyImport" style="padding:0 18px">Import notes</button></div>`
     : `<div class="empty">${ui.q ? `No notes match “${esc(ui.q)}”.` : ui.filter === 'trash' ? 'Nothing deleted recently.' : 'No notes here yet.<br>Tap the pencil to write one.'}</div>`;
   rowsEl.innerHTML =
     (total === 0 ? empty : '') +
@@ -1118,7 +1118,7 @@ const refreshListSoon = () => { clearTimeout(listTimer); listTimer = setTimeout(
 
 /* ================= import ================= */
 function openImport() {
-  const c = card(`<h1>Import notes</h1><p class="sub">Choose an import or export file from Pete’s Notes (a .zip). Notes keep their original dates and notebooks, and anything already here is skipped.</p>
+  const c = card(`<h1>Import notes</h1><p class="sub">Choose an import or export file from Archimedia Notes (a .zip). Notes keep their original dates and notebooks, and anything already here is skipped.</p>
     <label class="filepick" id="pick">${I.file}<span id="pickt">Choose or drop the .zip file</span><input type="file" accept=".zip,application/zip" id="impfile" hidden></label>
     <div id="impbody"></div>`);
   const pick = c.el.querySelector('#pick'), inp = c.el.querySelector('#impfile');
@@ -1134,7 +1134,7 @@ async function prepareImport(file, c) {
   body.innerHTML = '<div class="msgline">Reading the file…</div>';
   let zip, m;
   try { zip = await JSZip.loadAsync(file); m = JSON.parse(await zip.file('manifest.json').async('string')); }
-  catch (_) { body.innerHTML = '<div class="msgline err">That file isn’t a Pete’s Notes import file.</div>'; return; }
+  catch (_) { body.innerHTML = '<div class="msgline err">That file isn’t a Archimedia Notes import file.</div>'; return; }
   const have = new Set([...DB.notes.values()].map(n => n.source_id).filter(Boolean));
   const fresh = m.notes.filter(n => !have.has(n.source_id));
   const needVault = m.notebooks.some(b => b.locked) && fresh.some(n => m.notebooks.find(b => b.key === n.notebook && b.locked));
@@ -1281,7 +1281,7 @@ document.addEventListener('click', async e => {
   if (t.closest('#exportBtn')) { if (ui.drawer) closeDrawer(); return exportAll(); }
   if (t.closest('#clipBtn')) { if (ui.drawer) closeDrawer(); return clipperSetup(); }
   if (t.closest('#askBtn')) return askNotes();
-  if (t.closest('#signOutBtn')) return menu(t.closest('#signOutBtn'), 'Sign out of Pete’s Notes on this device? Your notes stay safe in your account.', [{ label: 'Sign out', danger: true, run: signOut }]);
+  if (t.closest('#signOutBtn')) return menu(t.closest('#signOutBtn'), 'Sign out of Archimedia Notes on this device? Your notes stay safe in your account.', [{ label: 'Sign out', danger: true, run: signOut }]);
   if (t.closest('#moreRows')) { ui.limit += 300; return renderList(); }
   const act = t.closest('[data-act]');
   if (act) {
@@ -1408,8 +1408,7 @@ function showSignIn(note = '') {
   app.hidden = true; gate.hidden = false;
   let mode = 'in';
   const draw = () => {
-    gate.innerHTML = `<div class="card" id="authcard"><img class="appicon" src="icons/icon-192.png" alt="">
-      <h1>Pete's Notes</h1><p class="sub">${mode === 'in' ? 'Sign in to your notes.' : 'Create your account. You’ll only need to do this once.'}</p>
+    gate.innerHTML = `<div class="card" id="authcard"><div class="brand"><img class="logo-l" src="icons/logo.png" alt="Archimedia Notes" width="1070" height="245"><img class="logo-d" src="icons/logo-dark.png" alt="" width="1070" height="245"></div><p class="sub">${mode === 'in' ? 'Sign in to your notes.' : 'Create your account. You’ll only need to do this once.'}</p>
       <form id="authf">
         <label class="field"><span>Email</span><input type="email" id="aemail" autocomplete="username" required value="${esc(store.get('petesnotes-email', ''))}"></label>
         <label class="field"><span>Password</span><input type="password" id="apass" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" required minlength="8"></label>
@@ -1606,14 +1605,14 @@ function clipperSetup() {
   card(`<h1 style="font-size:24px">Web clipper</h1><p class="sub">Save any web page into a Web Clips notebook, with its text and pictures.</p>
     <h3 class="sethead">On your PC or laptop</h3>
     <p class="setp">Drag this button onto your browser’s bookmarks bar. On any page, click it to clip the page, or select some text first to clip just that.</p>
-    <p style="text-align:center;margin:10px 0 18px"><a class="bookmarklet" href="${esc(CLIP_BOOKMARKLET)}" onclick="event.preventDefault();toast('Drag me to your bookmarks bar')">${I.globe.replace('<svg', '<svg width="16" height="16"')} Clip to Pete’s Notes</a></p>
+    <p style="text-align:center;margin:10px 0 18px"><a class="bookmarklet" href="${esc(CLIP_BOOKMARKLET)}" onclick="event.preventDefault();toast('Drag me to your bookmarks bar')">${I.globe.replace('<svg', '<svg width="16" height="16"')} Clip to Archimedia Notes</a></p>
     <h3 class="sethead">On your iPhone or iPad</h3>
     <ol class="setp">
-      <li>Open the <b>Shortcuts</b> app, tap <b>+</b> and name it <b>Clip to Pete’s Notes</b>.</li>
+      <li>Open the <b>Shortcuts</b> app, tap <b>+</b> and name it <b>Clip to Archimedia Notes</b>.</li>
       <li>Tap the <b>ⓘ</b> button and turn on <b>Show in Share Sheet</b>.</li>
       <li>Add the action <b>URL Encode</b> and set it to encode the <b>Shortcut Input</b>.</li>
       <li>Add <b>Open URLs</b> with the text <code>${esc(location.origin)}/?clip=</code> followed by the <b>URL Encoded Text</b> variable.</li>
-      <li>In Safari, tap <b>Share → Clip to Pete’s Notes</b>. The first time, sign in to Pete’s Notes in Safari too.</li>
+      <li>In Safari, tap <b>Share → Clip to Archimedia Notes</b>. The first time, sign in to Archimedia Notes in Safari too.</li>
     </ol>`).el.style.maxWidth = '520px';
 }
 async function handleIncomingClip() {
@@ -1678,7 +1677,7 @@ async function exportNoteMarkdown(n) {
 function exportAll() {
   const lockedCount = [...DB.notes.values()].filter(n => visibleNote(n) && isLocked(n)).length;
   const total = [...DB.notes.values()].filter(visibleNote).length;
-  const c = card(`<h1>Export notes</h1><p class="sub">Download everything as a .zip: a folder per notebook, each note as a Markdown file, plus your attachments. The same file can be imported back into Pete’s Notes.</p>
+  const c = card(`<h1>Export notes</h1><p class="sub">Download everything as a .zip: a folder per notebook, each note as a Markdown file, plus your attachments. The same file can be imported back into Archimedia Notes.</p>
     <div class="stats"><div class="stat"><b>${total - lockedCount}</b><span>notes</span></div><div class="stat"><b>${[...DB.notebooks.values()].filter(b => !b.deleted_at).length}</b><span>notebooks</span></div><div class="stat"><b>${[...DB.atts.values()].filter(a => !a.deleted_at).length}</b><span>attachments</span></div></div>
     <label class="toggle"><input type="checkbox" id="exatt" checked><span></span>Include attachments</label>
     ${lockedCount ? `<label class="toggle" ${vaultKey ? '' : 'style="opacity:.5"'}><input type="checkbox" id="exlock" ${vaultKey ? '' : 'disabled'}><span></span>Include the ${lockedCount} locked notes</label>
@@ -1703,7 +1702,7 @@ async function runExport({ withAtt, withLocked }, progress) {
   const atts = withAtt ? [...DB.atts.values()].filter(a => !a.deleted_at && notes.some(n => n.id === a.note_id)) : [];
   const total = notes.length + atts.length; let done = 0;
   const used = new Set();
-  const manifest = { version: 1, source: "Pete's Notes", exported: nowISO(),
+  const manifest = { version: 1, source: "Archimedia Notes", exported: nowISO(),
     notebooks: books.map(b => ({ key: b.id, name: b.name, parent: b.parent_id && keepBook.has(b.parent_id) ? b.parent_id : null, color: b.color, locked: !!b.locked, position: b.position || 0 })),
     notes: [], attachments: [] };
   for (const n of notes) {
@@ -1726,7 +1725,7 @@ async function runExport({ withAtt, withLocked }, progress) {
     progress(++done / total, `Adding attachments… ${done - notes.length} of ${atts.length}`);
   }
   zip.file('manifest.json', JSON.stringify(manifest));
-  zip.file('README.txt', `Pete's Notes export, ${new Date().toLocaleString('en-IE')}\n\nEach notebook is a folder and each note is a Markdown (.md) file with its dates at the top.\nAttachments are in _attachments. To restore, use Import in Pete's Notes and choose this .zip.\n`);
+  zip.file('README.txt', `Archimedia Notes export, ${new Date().toLocaleString('en-IE')}\n\nEach notebook is a folder and each note is a Markdown (.md) file with its dates at the top.\nAttachments are in _attachments. To restore, use Import in Archimedia Notes and choose this .zip.\n`);
   progress(.99, 'Packing the zip…');
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
   download(blob, `petes-notes-export-${new Date().toISOString().slice(0, 10)}.zip`);

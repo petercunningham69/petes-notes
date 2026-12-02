@@ -484,3 +484,16 @@ ol.setp li{margin-bottom:6px}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--star:#ffffff;--star2:#bfd1ff;--star3:#ffdcb3;--star-alpha:1}}
 :root[data-theme="dark"]{--star:#ffffff;--star2:#bfd1ff;--star3:#ffdcb3;--star-alpha:1}
 .sidefoot .h3gap{margin-top:12px}
+
+/* ---------- Archimedia Notes logo ---------- */
+.brand{padding:0 18px 16px}
+.brand img{display:block;width:100%;max-width:236px;height:auto}
+.brand .logo-d{display:none}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .brand .logo-l{display:none}
+  :root:not([data-theme="light"]) .brand .logo-d{display:block}
+}
+:root[data-theme="dark"] .brand .logo-l{display:none}
+:root[data-theme="dark"] .brand .logo-d{display:block}
+.card .brand{padding:4px 0 14px;display:flex;justify-content:center}
+.card .brand img{max-width:270px}
