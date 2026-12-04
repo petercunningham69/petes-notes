@@ -1267,6 +1267,15 @@ function openViewer(n, startId) {
   })();
 }
 
+// Open a web address outside the app: a real link click is what every browser, installed app and iPhone home-screen app hands to the default browser
+function openExternal(href) {
+  let url; try { url = new URL(href, location.href); } catch (_) { return; }
+  if (!/^(https?|mailto|tel|ftp):$/.test(url.protocol)) return;
+  if (url.origin === location.origin) { toast('That link points back to this app'); return; }
+  const a = document.createElement('a'); a.href = url.href; a.rel = 'noopener noreferrer';
+  if (/^https?:|^ftp:/.test(url.protocol)) a.target = '_blank';
+  a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
+}
 /* ---------- web addresses typed as plain text become tappable links ---------- */
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'\u00a0]+/gi;
 function linkify(root, { live = false } = {}) {
@@ -1734,7 +1743,7 @@ document.addEventListener('click', async e => {
     const sl = getSelection();
     if (e.altKey || (sl && !sl.isCollapsed && link.contains(sl.anchorNode))) return; // Alt-click or selecting: edit the link text instead
     e.preventDefault();
-    if (/^(https?:|mailto:|tel:)/i.test(link.href)) window.open(link.href, '_blank', 'noopener');
+    openExternal(link.href);
     return;
   }
   if (t.closest('#hitBtn')) { if (hits.length) { hitIdx = (hitIdx + 1) % hits.length; showHit(true); } return; }
