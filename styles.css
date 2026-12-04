@@ -553,3 +553,7 @@ img.vw-media{background:transparent}
 .vw-load{position:absolute;inset:0;display:grid;place-items:center}
 .vw-load .spin{width:28px;height:28px;border-radius:50%;border:2.5px solid rgba(255,255,255,.25);border-top-color:#fff;animation:vwspin .8s linear infinite}
 @keyframes vwspin{to{transform:rotate(360deg)}}
+
+/* links open in the browser with a click or tap */
+.body a[href]:not([data-att]){cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;word-break:break-word}
+.body a[href]:not([data-att]):hover{text-decoration-thickness:2px}

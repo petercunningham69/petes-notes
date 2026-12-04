@@ -820,6 +820,7 @@ function renderEditor(quiet) {
       <button data-cmd="attach" title="Attach a photo or file">${I.clip}</button>
     </div>`}`;
   resolveAtts($('body'));
+  linkify($('body'));
   fillTray(n);
   searchHits(!quiet);
   if (quiet) return;
@@ -1266,6 +1267,42 @@ function openViewer(n, startId) {
   })();
 }
 
+/* ---------- web addresses typed as plain text become tappable links ---------- */
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'\u00a0]+/gi;
+function linkify(root, { live = false } = {}) {
+  if (!root) return false;
+  const sel = getSelection(); let cn = null, co = 0;
+  if (live && sel && sel.rangeCount && sel.isCollapsed) { cn = sel.anchorNode; co = sel.anchorOffset; }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: t => t.parentElement.closest('a,code,pre,.voice,[contenteditable=false]') ? NodeFilter.FILTER_REJECT
+      : /https?:\/\/|www\./i.test(t.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+  });
+  const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+  let changed = false, caret = null;
+  for (const t of nodes) {
+    const text = t.data, parts = []; let m; URL_RE.lastIndex = 0;
+    while ((m = URL_RE.exec(text))) {
+      const url = m[0].replace(/[.,;:!?)\]}'"]+$/, '');
+      if (url.length < 8) continue;
+      const end = m.index + url.length;
+      if (t === cn && co >= m.index && co <= end) continue; // still being typed
+      parts.push([m.index, end, url]);
+    }
+    if (!parts.length) continue;
+    const frag = document.createDocumentFragment(), segs = []; let last = 0;
+    for (const [a, b, url] of parts) {
+      if (a > last) { const tn = document.createTextNode(text.slice(last, a)); segs.push([tn, last]); frag.append(tn); }
+      const el = document.createElement('a'); el.href = /^www\./i.test(url) ? 'https://' + url : url; el.textContent = url; frag.append(el);
+      last = b;
+    }
+    const tail = document.createTextNode(text.slice(last)); segs.push([tail, last]); frag.append(tail);
+    if (t === cn) { for (const [tn, st] of segs) if (co >= st && co <= st + tn.data.length) { caret = [tn, co - st]; } }
+    t.replaceWith(frag); changed = true;
+  }
+  if (caret) { const r = document.createRange(); r.setStart(caret[0], caret[1]); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); }
+  return changed;
+}
+
 /* ---------- saving ---------- */
 let saveTimer;
 function saveFromEditor() {
@@ -1692,7 +1729,14 @@ document.addEventListener('click', async e => {
   if (attA && isViewable(DB.atts.get(attA.dataset.att))) { e.preventDefault(); return openViewer(n, attA.dataset.att); }
   if (attA && !attA.href.startsWith('blob:')) { e.preventDefault(); toast('Attachment not available offline'); return; }
   if (attA) return;
-  if (t.closest('#body a[href]') && !t.closest('[data-att]')) { const a = t.closest('a'); if (e.metaKey || e.ctrlKey || !editor.contains(document.activeElement)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); } return; }
+  const link = t.closest('#body a[href]');
+  if (link && !link.closest('[data-att]')) {
+    const sl = getSelection();
+    if (e.altKey || (sl && !sl.isCollapsed && link.contains(sl.anchorNode))) return; // Alt-click or selecting: edit the link text instead
+    e.preventDefault();
+    if (/^(https?:|mailto:|tel:)/i.test(link.href)) window.open(link.href, '_blank', 'noopener');
+    return;
+  }
   if (t.closest('#hitBtn')) { if (hits.length) { hitIdx = (hitIdx + 1) % hits.length; showHit(true); } return; }
   if (t.closest('#pinBtn')) return togglePin(n);
   if (t.closest('#nbBtn')) return notebookChoices(n, t.closest('#nbBtn'));
@@ -1747,9 +1791,16 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') { ui.q = e.target.value; ui.limit = 150; renderList(); clearTimeout(hitTimer); hitTimer = setTimeout(() => searchHits(true), 250); return; }
   const n = DB.notes.get(ui.current); if (!n) return;
   if (e.target.id === 'ttl') { $('einline').textContent = e.target.textContent.trim() || 'New Note'; saveFromEditor(); }
-  if (e.target.id === 'body') saveFromEditor();
+  if (e.target.id === 'body') {
+    if (e.data === ' ' || e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak' || e.inputType === 'insertFromPaste') linkify(e.target, { live: true });
+    saveFromEditor();
+  }
   if ((e.target.id === 'body' || e.target.id === 'ttl') && searchTerm()) { clearTimeout(hitTimer); hitTimer = setTimeout(() => searchHits(false), 400); }
   if (e.target.id === 'job') { e.target.value = e.target.value.replace(/\D/g, ''); n.job = e.target.value; edited(n); refreshListSoon(); }
+});
+document.addEventListener('mousedown', e => {
+  const a = e.target.closest && e.target.closest('#body a[href]');
+  if (a && !a.closest('[data-att]') && !e.altKey && e.button === 0 && e.detail === 1) e.preventDefault();
 });
 document.addEventListener('paste', e => {
   if (!e.target.closest || !e.target.closest('#body')) return;
